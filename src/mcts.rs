@@ -2,6 +2,7 @@ use crate::game::{Board, GameState};
 
 use deepsize::DeepSizeOf;
 use rand::Rng;
+#[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 
 #[derive(DeepSizeOf, Debug)]
@@ -129,54 +130,62 @@ impl MCTSArena {
     }
 
     pub fn analyze(&mut self, id: NodeId, n_iters: u32) -> (f32, NodeId) {
-        let n_threads = rayon::current_num_threads().max(1);
-        let root_board = self.resolve(&id).board;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let n_threads = rayon::current_num_threads().max(1);
+            let root_board = self.resolve(&id).board;
 
-        if n_threads <= 1 || n_iters < n_threads as u32 || root_board.game_over() {
-            self.run_iterations(id, n_iters);
-        } else {
-            let base = n_iters / n_threads as u32;
-            let rem = n_iters % n_threads as u32;
+            if n_threads <= 1 || n_iters < n_threads as u32 || root_board.game_over() {
+                self.run_iterations(id, n_iters);
+            } else {
+                let base = n_iters / n_threads as u32;
+                let rem = n_iters % n_threads as u32;
 
-            let (_, worker_stats): ((), Vec<Vec<(f32, f32)>>) = rayon::join(
-                || {
-                    self.run_iterations(id, base + u32::from(rem > 0));
-                },
-                || {
-                    (1..n_threads)
-                        .into_par_iter()
-                        .map(|t| {
-                            let iters = base + u32::from((t as u32) < rem);
-                            let mut arena = MCTSArena::from(root_board);
-                            let root = arena.root();
-                            arena.run_iterations(root, iters);
-                            arena
-                                .resolve(&root)
-                                .children()
-                                .map(|c| {
-                                    let child = arena.resolve(&c);
-                                    (child.wins, child.visits)
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .collect()
-                },
-            );
+                let (_, worker_stats): ((), Vec<Vec<(f32, f32)>>) = rayon::join(
+                    || {
+                        self.run_iterations(id, base + u32::from(rem > 0));
+                    },
+                    || {
+                        (1..n_threads)
+                            .into_par_iter()
+                            .map(|t| {
+                                let iters = base + u32::from((t as u32) < rem);
+                                let mut arena = MCTSArena::from(root_board);
+                                let root = arena.root();
+                                arena.run_iterations(root, iters);
+                                arena
+                                    .resolve(&root)
+                                    .children()
+                                    .map(|c| {
+                                        let child = arena.resolve(&c);
+                                        (child.wins, child.visits)
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .collect()
+                    },
+                );
 
-            let root_node = self.resolve(&id);
-            let first_child = root_node.first_child as usize;
-            let num_children = root_node.num_children as usize;
-            let mut added_visits = 0.0f32;
-            for stats in worker_stats {
-                debug_assert_eq!(stats.len(), num_children);
-                for (idx, (w, v)) in stats.into_iter().enumerate() {
-                    let child = &mut self.nodes[first_child + idx];
-                    child.wins += w;
-                    child.visits += v;
-                    added_visits += v;
+                let root_node = self.resolve(&id);
+                let first_child = root_node.first_child as usize;
+                let num_children = root_node.num_children as usize;
+                let mut added_visits = 0.0f32;
+                for stats in worker_stats {
+                    debug_assert_eq!(stats.len(), num_children);
+                    for (idx, (w, v)) in stats.into_iter().enumerate() {
+                        let child = &mut self.nodes[first_child + idx];
+                        child.wins += w;
+                        child.visits += v;
+                        added_visits += v;
+                    }
                 }
+                self.resolve_mut(&id).visits += added_visits;
             }
-            self.resolve_mut(&id).visits += added_visits;
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.run_iterations(id, n_iters);
         }
 
         let best_child_id = self.select_best_child(id);
