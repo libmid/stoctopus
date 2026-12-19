@@ -71,54 +71,28 @@ impl Board {
     }
 
     fn update_board_state(&mut self, global: u8) -> GameState {
-        let xbits = (self.x >> global * 9) & 0b111_111_111;
-        let obits = (self.o >> global * 9) & 0b111_111_111;
-        // let board = match self.next_player {
-        //     Player::X => xbits,
-        //     Player::O => obits,
-        // };
+        let xbits = (self.x >> (global * 9)) & 0b111_111_111;
+        let obits = (self.o >> (global * 9)) & 0b111_111_111;
+        let active_bits = match self.next_player {
+            Player::X => xbits,
+            Player::O => obits,
+        };
 
-        // match (u16x8::splat(board as u16) & WIN_MASKS)
-        //     .simd_eq(WIN_MASKS)
-        //     .any()
-        // {
-        //     true => {
-        //         match self.next_player {
-        //             Player::X => self.gx |= 1 << global,
-        //             Player::O => self.go |= 1 << global,
-        //         };
-        //         GameState::Won(self.next_player)
-        //     }
-        //     false => {
-        //         if xbits | obits == 0b111_111_111 {
-        //             self.gx |= 1 << global;
-        //             self.go |= 1 << global;
-        //             GameState::Draw
-        //         } else {
-        //             GameState::InProgress
-        //         }
-        //     }
-        // }
-        if (u16x8::splat(xbits as u16) & WIN_MASKS)
+        if (u16x8::splat(active_bits as u16) & WIN_MASKS)
             .simd_eq(WIN_MASKS)
             .any()
         {
-            self.gx |= 1 << global;
-            GameState::Won(Player::X)
-        } else if (u16x8::splat(obits as u16) & WIN_MASKS)
-            .simd_eq(WIN_MASKS)
-            .any()
-        {
-            self.go |= 1 << global;
-            GameState::Won(Player::O)
-        } else {
-            if xbits | obits == 0b111_111_111 {
-                self.gx |= 1 << global;
-                self.go |= 1 << global;
-                GameState::Draw
-            } else {
-                GameState::InProgress
+            match self.next_player {
+                Player::X => self.gx |= 1 << global,
+                Player::O => self.go |= 1 << global,
             }
+            GameState::Won(self.next_player)
+        } else if xbits | obits == 0b111_111_111 {
+            self.gx |= 1 << global;
+            self.go |= 1 << global;
+            GameState::Draw
+        } else {
+            GameState::InProgress
         }
     }
 
