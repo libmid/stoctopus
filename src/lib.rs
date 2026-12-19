@@ -1,7 +1,8 @@
-use std::fmt::Display;
+use std::fmt::{Display, Write as _};
+use std::io::{self, Write as _};
 
 use deepsize::DeepSizeOf;
-use game::{Board, GameState};
+use game::{Board, GameState, Player};
 use mcts::{MCTSArena, MCTSNode, NodeId};
 
 mod game;
@@ -91,151 +92,62 @@ impl Engine {
     }
 
     pub fn print_board(&self) {
-        let board = self.arena.resolve(&self.current_node).board;
+        let node = self.arena.resolve(&self.current_node);
+        let board = node.board;
 
-        for i in 0..3 {
-            for j in 0..3 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
+        let mut out = String::from("\x1b[2J\x1b[H");
+        for meta_row in 0..3 {
+            if meta_row > 0 {
+                out.push_str("---------+---------+---------\n");
             }
-            if i != 2 {
-                print!("|");
+            for sub_row in 0..3 {
+                for meta_col in 0..3 {
+                    if meta_col > 0 {
+                        out.push('|');
+                    }
+                    let global = meta_row * 3 + meta_col;
+                    for sub_col in 0..3 {
+                        let bit = 1u128 << (global * 9 + sub_row * 3 + sub_col);
+                        if board.x & bit != 0 {
+                            out.push_str(" X ");
+                        } else if board.o & bit != 0 {
+                            out.push_str(" O ");
+                        } else {
+                            out.push_str("   ");
+                        }
+                    }
+                }
+                out.push('\n');
             }
         }
-        println!();
 
-        for i in 0..3 {
-            for j in 3..6 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
+        let (x_conf, o_conf) = if node.visits > 0.0 {
+            let mover_conf = (node.wins / node.visits * 100.0).clamp(0.0, 100.0);
+            match board.next_player {
+                Player::O => (mover_conf, 100.0 - mover_conf),
+                Player::X => (100.0 - mover_conf, mover_conf),
             }
-            if i != 2 {
-                print!("|");
-            }
-        }
-        println!();
+        } else {
+            (50.0, 50.0)
+        };
 
-        for i in 0..3 {
-            for j in 6..9 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
-            }
-            if i != 2 {
-                print!("|");
-            }
+        const BAR_WIDTH: usize = 20;
+        let x_blocks = ((x_conf / 100.0) * BAR_WIDTH as f32).round() as usize;
+        let o_blocks = BAR_WIDTH.saturating_sub(x_blocks);
+        let _ = writeln!(
+            out,
+            "\nX [{}{}] O  |  X: {:.1}% | O: {:.1}%",
+            "█".repeat(x_blocks),
+            "░".repeat(o_blocks),
+            x_conf,
+            o_conf
+        );
+        if let Some(m) = board.last_move {
+            let _ = writeln!(out, "Last move: ({}, {})", (m >> 4) & 0b1111, m & 0b1111);
         }
-        println!();
-        println!("---------+---------+---------");
-        for i in 3..6 {
-            for j in 0..3 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
-            }
-            if i != 5 {
-                print!("|");
-            }
-        }
-        println!();
 
-        for i in 3..6 {
-            for j in 3..6 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
-            }
-            if i != 5 {
-                print!("|");
-            }
-        }
-        println!();
-
-        for i in 3..6 {
-            for j in 6..9 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
-            }
-            if i != 5 {
-                print!("|");
-            }
-        }
-        println!();
-        println!("---------+---------+---------");
-        for i in 6..9 {
-            for j in 0..3 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
-            }
-            if i != 8 {
-                print!("|");
-            }
-        }
-        println!();
-
-        for i in 6..9 {
-            for j in 3..6 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
-            }
-            if i != 8 {
-                print!("|");
-            }
-        }
-        println!();
-
-        for i in 6..9 {
-            for j in 6..9 {
-                if board.x & (1 << (i * 9 + j)) != 0 {
-                    print!(" X ");
-                } else if board.o & (1 << (i * 9 + j)) != 0 {
-                    print!(" O ");
-                } else {
-                    print!("   ");
-                }
-            }
-            if i != 8 {
-                print!("|");
-            }
-        }
-        println!();
+        print!("{out}");
+        let _ = io::stdout().flush();
     }
 
     pub fn is_game_over(&self) -> bool {
@@ -264,24 +176,14 @@ mod engine_tests {
     fn test_engine() {
         let mut engine = Engine::init();
         let mut move_count = 0;
+        engine.print_board();
         while !engine.is_game_over() {
             move_count += 1;
-            println!();
-            engine.print_board();
-            let ev = engine.analyze(10000);
-            let node = engine.arena.resolve(&ev.best_move);
-            println!(
-                "\nConfidence {}%, Best Move: {},{}",
-                ev.confidence,
-                (node.board.last_move.unwrap() >> 4) & 0b1111,
-                node.board.last_move.unwrap() & 0b1111
-            );
+            let ev = engine.analyze(1000000);
             engine.step(ev.best_move);
+            engine.print_board();
         }
 
-        println!("\n-----------------------------\n");
-
-        engine.print_board();
         println!(
             "Result: {:?}; Move Count: {move_count}",
             engine.game_state()
