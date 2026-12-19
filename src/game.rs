@@ -1,5 +1,3 @@
-use std::simd::{cmp::SimdPartialEq, u16x8};
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, deepsize::DeepSizeOf)]
 pub enum Player {
     X,
@@ -38,19 +36,37 @@ pub struct Board {
     pub last_move: Option<u8>,
 }
 
-const WIN_MASKS: u16x8 = u16x8::from_array([
-    // Horizontal
-    0b111_000_000,
-    0b000_111_000,
-    0b000_000_111,
-    // vertical
-    0b100_100_100,
-    0b010_010_010,
-    0b001_001_001,
-    // Diagonal
-    0b100_010_001,
-    0b001_010_100,
-]);
+const WIN_LUT: [bool; 512] = {
+    const WIN_MASKS: [u16; 8] = [
+        // Horizontal
+        0b111_000_000,
+        0b000_111_000,
+        0b000_000_111,
+        // Vertical
+        0b100_100_100,
+        0b010_010_010,
+        0b001_001_001,
+        // Diagonal
+        0b100_010_001,
+        0b001_010_100,
+    ];
+    let mut table = [false; 512];
+    let mut state = 0usize;
+    while state < 512 {
+        let mut won = false;
+        let mut i = 0usize;
+        while i < 8 {
+            if (state as u16 & WIN_MASKS[i]) == WIN_MASKS[i] {
+                won = true;
+                break;
+            }
+            i += 1;
+        }
+        table[state] = won;
+        state += 1;
+    }
+    table
+};
 
 const GLOBAL_MASK_LUT: [u128; 512] = {
     let mut table = [0u128; 512];
@@ -96,10 +112,7 @@ impl Board {
             Player::O => obits,
         };
 
-        if (u16x8::splat(active_bits as u16) & WIN_MASKS)
-            .simd_eq(WIN_MASKS)
-            .any()
-        {
+        if WIN_LUT[(active_bits & 0b111_111_111) as usize] {
             match self.next_player {
                 Player::X => self.gx |= 1 << global,
                 Player::O => self.go |= 1 << global,
@@ -116,15 +129,9 @@ impl Board {
 
     pub fn check_game_state(&self) -> GameState {
         let drawn_boards = self.gx & self.go;
-        if (u16x8::splat(self.gx & !drawn_boards) & WIN_MASKS)
-            .simd_eq(WIN_MASKS)
-            .any()
-        {
+        if WIN_LUT[((self.gx & !drawn_boards) & 0b111_111_111) as usize] {
             GameState::Won(Player::X)
-        } else if (u16x8::splat(self.go & !drawn_boards) & WIN_MASKS)
-            .simd_eq(WIN_MASKS)
-            .any()
-        {
+        } else if WIN_LUT[((self.go & !drawn_boards) & 0b111_111_111) as usize] {
             GameState::Won(Player::O)
         } else if self.gx | self.go == 0b111_111_111 {
             GameState::Draw

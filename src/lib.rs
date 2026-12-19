@@ -1,5 +1,3 @@
-#![feature(portable_simd)]
-
 use std::fmt::Display;
 
 use deepsize::DeepSizeOf;
