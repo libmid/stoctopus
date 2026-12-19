@@ -122,29 +122,6 @@ impl Board {
         }
     }
 
-    fn check_board_state(&self, global: u8) -> GameState {
-        let xbits = (self.x >> global * 9) & 0b111_111_111;
-        let obits = (self.o >> global * 9) & 0b111_111_111;
-
-        if (u16x8::splat(xbits as u16) & WIN_MASKS)
-            .simd_eq(WIN_MASKS)
-            .any()
-        {
-            GameState::Won(Player::X)
-        } else if (u16x8::splat(obits as u16) & WIN_MASKS)
-            .simd_eq(WIN_MASKS)
-            .any()
-        {
-            GameState::Won(Player::O)
-        } else {
-            if xbits | obits == 0b111_111_111 {
-                GameState::Draw
-            } else {
-                GameState::InProgress
-            }
-        }
-    }
-
     pub fn check_game_state(&self) -> GameState {
         let drawn_boards = self.gx & self.go;
         if (u16x8::splat(self.gx & !drawn_boards) & WIN_MASKS)
@@ -201,13 +178,10 @@ impl Board {
             Some(m) => {
                 let local = m & 0b1111;
 
-                match self.check_board_state(local) {
-                    GameState::Won(_) | GameState::Draw => {
-                        !(self.x | self.o | self.global_board_mask()) & 0x1ffffffffffffffffffff
-                    }
-                    GameState::InProgress => {
-                        !(self.x | self.o) & 0x1ffffffffffffffffffff & (0b111_111_111 << 9 * local)
-                    }
+                if ((self.gx | self.go) & (1 << local)) != 0 {
+                    !(self.x | self.o | self.global_board_mask()) & 0x1ffffffffffffffffffff
+                } else {
+                    !(self.x | self.o) & 0x1ffffffffffffffffffff & (0b111_111_111 << (9 * local))
                 }
             }
         }
