@@ -3,7 +3,7 @@
 use std::fmt::Display;
 
 use deepsize::DeepSizeOf;
-use game::GameState;
+use game::{Board, GameState};
 use mcts::{MCTSArena, MCTSNode, NodeId};
 
 mod game;
@@ -47,7 +47,8 @@ impl Engine {
 
     pub fn analyze(&mut self, n_iters: u32) -> Evaluation {
         self.arena = MCTSArena::from(self.arena.resolve(&self.current_node).board);
-        let (confidence, best_node) = self.arena.analyze(self.arena.root(), n_iters);
+        self.current_node = self.arena.root();
+        let (confidence, best_node) = self.arena.analyze(self.current_node, n_iters);
 
         return Evaluation {
             confidence,
@@ -60,21 +61,36 @@ impl Engine {
     }
 
     pub fn play(&mut self, mve: (u8, u8)) -> Result<(), Error> {
+        if mve.0 >= 9 || mve.1 >= 9 {
+            return Err(Error::IllegalMove);
+        }
+
+        let board = self.arena.resolve(&self.current_node).board;
+        if board.game_over() {
+            return Err(Error::IllegalMove);
+        }
+
+        let move_index = mve.0 * 9 + mve.1;
+        if (board.get_moves() & (1u128 << move_index)) == 0 {
+            return Err(Error::IllegalMove);
+        }
+
+        let encoded = Board::move_from_gl(mve.0, mve.1);
         let node = self.arena.resolve(&self.current_node);
         if let Some(children) = &node.children {
             for child in children {
                 let child_node = self.arena.resolve(child);
-                if let Some(last_move) = child_node.board.last_move {
-                    if last_move == ((mve.0 << 4) | mve.1) {
-                        return Ok(self.step(*child));
-                    }
+                if child_node.board.last_move == Some(encoded) {
+                    self.step(*child);
+                    return Ok(());
                 }
             }
             return Err(Error::IllegalMove);
-        } else {
-            self.arena.analyze(self.current_node, 1);
-            return self.play(mve);
         }
+
+        self.arena = MCTSArena::from(board.unchecked_play(encoded));
+        self.current_node = self.arena.root();
+        Ok(())
     }
 
     pub fn print_board(&self) {
