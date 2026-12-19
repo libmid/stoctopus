@@ -163,6 +163,7 @@ impl MCTSArena {
         let node = self.resolve(id);
 
         let mut board = node.board.clone();
+        let mut rng = SplitMix64::new(rand::thread_rng().gen());
 
         loop {
             match board.check_game_state() {
@@ -170,7 +171,7 @@ impl MCTSArena {
                     let moves = board.get_moves();
                     let num_moves = moves.count_ones();
 
-                    let random_move_number = rand::thread_rng().gen_range(0..num_moves);
+                    let random_move_number = rng.gen_range_u32(num_moves);
                     let move_index =
                         find_kth_high_bit_index(moves, random_move_number).expect("Precalculated");
                     board = board.unchecked_play(Board::move_from_index(move_index));
@@ -225,4 +226,26 @@ fn find_kth_high_bit_index(mut n: u128, mut k: u32) -> Option<u8> {
     }
 
     None
+}
+
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    #[inline]
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    #[inline]
+    fn gen_range_u32(&mut self, upper: u32) -> u32 {
+        (((self.next_u64() >> 32) * (upper as u64)) >> 32) as u32
+    }
 }
