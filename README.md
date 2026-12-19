@@ -1,14 +1,13 @@
 # Stoctopus
 
-My attempt at implementing a Monte Carlo Tree Search (MCTS) game engine for [Ultimate Tic Tac Toe](https://bejofo.net/ttt). Uses SIMD and rayon to make game logic faster (probably).
+My attempt at implementing a Monte Carlo Tree Search (MCTS) game engine for [Ultimate Tic Tac Toe](https://bejofo.net/ttt). Uses rayon to make game logic faster (probably).
 
-Note: Evaluation (Confidence) is broken.
+Note: Evaluation is no longer broken (probably)!.
 
 ## Demo
 
 ```sh
-rustup default nightly
-cargo test -- --nocapture
+cargo test --release -- --nocapture
 ```
 
 ![Demo UTTT Board](./imgs/demo.png)
