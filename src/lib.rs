@@ -44,8 +44,7 @@ impl Engine {
     }
 
     pub fn analyze(&mut self, n_iters: u32) -> Evaluation {
-        self.arena = MCTSArena::from(self.arena.resolve(&self.current_node).board);
-        self.current_node = self.arena.root();
+        self.current_node = self.arena.compact(self.current_node);
         let (confidence, best_node) = self.arena.analyze(self.current_node, n_iters);
 
         return Evaluation {
@@ -75,11 +74,11 @@ impl Engine {
 
         let encoded = Board::move_from_gl(mve.0, mve.1);
         let node = self.arena.resolve(&self.current_node);
-        if let Some(children) = &node.children {
-            for child in children {
-                let child_node = self.arena.resolve(child);
+        if node.is_expanded() {
+            for child in node.children() {
+                let child_node = self.arena.resolve(&child);
                 if child_node.board.last_move == Some(encoded) {
-                    self.step(*child);
+                    self.step(child);
                     return Ok(());
                 }
             }
@@ -269,7 +268,7 @@ mod engine_tests {
             move_count += 1;
             println!();
             engine.print_board();
-            let ev = engine.analyze(5000);
+            let ev = engine.analyze(10000);
             let node = engine.arena.resolve(&ev.best_move);
             println!(
                 "\nConfidence {}%, Best Move: {},{}",

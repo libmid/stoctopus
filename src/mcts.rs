@@ -10,7 +10,7 @@ pub(crate) struct MCTSArena {
 }
 
 #[derive(Copy, Clone, Debug, DeepSizeOf)]
-pub struct NodeId(usize);
+pub struct NodeId(u32);
 
 #[derive(Default, Debug, DeepSizeOf)]
 pub struct MCTSNode {
@@ -19,7 +19,25 @@ pub struct MCTSNode {
     pub visits: f32,
     // Node specific
     pub parent: Option<NodeId>,
-    pub children: Option<Vec<NodeId>>,
+    pub first_child: u32,
+    pub num_children: u8,
+}
+
+impl MCTSNode {
+    #[inline]
+    pub fn is_expanded(&self) -> bool {
+        self.num_children > 0
+    }
+
+    #[inline]
+    pub fn children(&self) -> impl Iterator<Item = NodeId> {
+        (self.first_child..(self.first_child + self.num_children as u32)).map(NodeId)
+    }
+
+    #[inline]
+    pub(crate) fn children_range(&self) -> std::ops::Range<u32> {
+        self.first_child..(self.first_child + self.num_children as u32)
+    }
 }
 
 enum BestNode {
@@ -41,7 +59,8 @@ impl MCTSArena {
                 wins: 0.0,
                 visits: 0.0,
                 parent: None,
-                children: None,
+                first_child: 0,
+                num_children: 0,
             }],
         }
     }
@@ -50,12 +69,63 @@ impl MCTSArena {
         NodeId(0)
     }
 
+    pub fn compact(&mut self, new_root: NodeId) -> NodeId {
+        if new_root.0 == 0 {
+            return NodeId(0);
+        }
+
+        let old_root = &self.nodes[new_root.0 as usize];
+        let mut new_nodes = vec![MCTSNode {
+            board: old_root.board,
+            wins: old_root.wins,
+            visits: old_root.visits,
+            parent: None,
+            first_child: 0,
+            num_children: 0,
+        }];
+
+        let mut queue = std::collections::VecDeque::new();
+        if old_root.is_expanded() {
+            queue.push_back((new_root, NodeId(0)));
+        }
+
+        while let Some((old_id, new_id)) = queue.pop_front() {
+            let old_node = &self.nodes[old_id.0 as usize];
+            let num_children = old_node.num_children;
+            let new_first_child = new_nodes.len() as u32;
+            new_nodes.reserve(num_children as usize);
+
+            for old_child_id in old_node.children() {
+                let old_child = &self.nodes[old_child_id.0 as usize];
+                let new_child_id = NodeId(new_nodes.len() as u32);
+                new_nodes.push(MCTSNode {
+                    board: old_child.board,
+                    wins: old_child.wins,
+                    visits: old_child.visits,
+                    parent: Some(new_id),
+                    first_child: 0,
+                    num_children: 0,
+                });
+                if old_child.is_expanded() {
+                    queue.push_back((old_child_id, new_child_id));
+                }
+            }
+
+            let new_node = &mut new_nodes[new_id.0 as usize];
+            new_node.first_child = new_first_child;
+            new_node.num_children = num_children;
+        }
+
+        self.nodes = new_nodes;
+        NodeId(0)
+    }
+
     pub(crate) fn resolve(&self, id: &NodeId) -> &MCTSNode {
-        &self.nodes[id.0]
+        &self.nodes[id.0 as usize]
     }
 
     fn resolve_mut(&mut self, id: &NodeId) -> &mut MCTSNode {
-        &mut self.nodes[id.0]
+        &mut self.nodes[id.0 as usize]
     }
 
     pub fn analyze(&mut self, id: NodeId, mut n_iters: u32) -> (f32, NodeId) {
@@ -65,13 +135,18 @@ impl MCTSArena {
                 BestNode::Expand(to_expand_id) => {
                     self.expand(to_expand_id);
                     let expanded_node = self.resolve(&to_expand_id);
+                    assert!(
+                        expanded_node.is_expanded(),
+                        "Non terminal node can't have 0 children"
+                    );
                     // The vector is cleared before collecting
                     expanded_node
-                        .children
-                        .as_ref()
-                        .expect("Non terminal node can't have 0 children")
-                        .par_iter()
-                        .map(|child_id| (*child_id, self.simulate(child_id)))
+                        .children_range()
+                        .into_par_iter()
+                        .map(|i| {
+                            let child_id = NodeId(i);
+                            (child_id, self.simulate(&child_id))
+                        })
                         .collect_into_vec(&mut simulation_results);
                 }
                 BestNode::NodeId(terminal_node_id) => {
@@ -90,47 +165,41 @@ impl MCTSArena {
         (best_child.wins / best_child.visits * 100.0, best_child_id)
     }
 
-    fn select_best_child(&self, mut id: NodeId) -> NodeId {
+    fn select_best_child(&self, id: NodeId) -> NodeId {
         let node = self.resolve(&id);
-        let children = node.children.as_ref().expect("Node is terminal");
-        let mut max_uct = 0.0;
-        let mut max_uct_index = 0;
-        for i in 0..children.len() {
-            let child = self.resolve(&children[i]);
-            let uct = child.visits;
-            if uct > max_uct {
-                max_uct = uct;
-                max_uct_index = i;
+        assert!(node.is_expanded(), "Node is terminal");
+        let mut max_visits = -1.0;
+        let mut best_child = NodeId(node.first_child);
+        for child_id in node.children() {
+            let child = self.resolve(&child_id);
+            if child.visits > max_visits {
+                max_visits = child.visits;
+                best_child = child_id;
             }
-            id = children[max_uct_index];
         }
 
-        id
+        best_child
     }
 
     fn select(&self, mut id: NodeId, c: f32) -> BestNode {
         let mut node = self.resolve(&id);
         while !node.board.game_over() {
-            match &node.children {
-                None => {
-                    return BestNode::Expand(id);
-                }
-                Some(children) => {
-                    let mut max_uct = 0.0;
-                    let mut max_uct_index = 0;
-                    for i in 0..children.len() {
-                        let child = self.resolve(&children[i]);
-                        let uct = child.wins / child.visits
-                            + c * (node.visits.ln() / child.visits).sqrt();
-                        if uct > max_uct {
-                            max_uct = uct;
-                            max_uct_index = i;
-                        }
-                        id = children[max_uct_index];
-                    }
-                    node = self.resolve(&id);
+            if !node.is_expanded() {
+                return BestNode::Expand(id);
+            }
+            let mut max_uct = f32::NEG_INFINITY;
+            let mut best_child = NodeId(node.first_child);
+            for child_id in node.children() {
+                let child = self.resolve(&child_id);
+                let uct = child.wins / child.visits
+                    + c * (node.visits.ln() / child.visits).sqrt();
+                if uct > max_uct {
+                    max_uct = uct;
+                    best_child = child_id;
                 }
             }
+            id = best_child;
+            node = self.resolve(&id);
         }
         BestNode::NodeId(id)
     }
@@ -139,7 +208,10 @@ impl MCTSArena {
         let board = self.resolve(&id).board;
         let mut moves = board.get_moves();
 
-        let mut children = Vec::with_capacity(moves.count_ones() as usize);
+        let first_child = self.nodes.len() as u32;
+        let num_children = moves.count_ones() as u8;
+        self.nodes.reserve(num_children as usize);
+
         while moves != 0 {
             let i = moves.trailing_zeros() as u8;
             moves &= moves - 1;
@@ -150,13 +222,14 @@ impl MCTSArena {
                 wins: 0.0,
                 visits: 0.0,
                 parent: Some(id),
-                children: None,
+                first_child: 0,
+                num_children: 0,
             };
             self.nodes.push(child_node);
-            children.push(NodeId(self.nodes.len() - 1));
         }
         let node = self.resolve_mut(&id);
-        node.children = Some(children);
+        node.first_child = first_child;
+        node.num_children = num_children;
     }
 
     fn simulate(&self, id: &NodeId) -> GameState {
