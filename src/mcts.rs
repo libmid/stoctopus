@@ -77,6 +77,7 @@ impl MCTSArena {
                 BestNode::NodeId(terminal_node_id) => {
                     let terminal_node = self.resolve(&terminal_node_id);
                     let result = terminal_node.board.check_game_state();
+                    simulation_results.clear();
                     simulation_results.push((terminal_node_id, result));
                 }
             }
