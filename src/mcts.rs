@@ -128,8 +128,64 @@ impl MCTSArena {
         &mut self.nodes[id.0 as usize]
     }
 
-    pub fn analyze(&mut self, id: NodeId, mut n_iters: u32) -> (f32, NodeId) {
-        let mut simulation_results = Vec::new();
+    pub fn analyze(&mut self, id: NodeId, n_iters: u32) -> (f32, NodeId) {
+        let n_threads = rayon::current_num_threads().max(1);
+        let root_board = self.resolve(&id).board;
+
+        if n_threads <= 1 || n_iters < n_threads as u32 || root_board.game_over() {
+            self.run_iterations(id, n_iters);
+        } else {
+            let base = n_iters / n_threads as u32;
+            let rem = n_iters % n_threads as u32;
+
+            let (_, worker_stats): ((), Vec<Vec<(f32, f32)>>) = rayon::join(
+                || {
+                    self.run_iterations(id, base + u32::from(rem > 0));
+                },
+                || {
+                    (1..n_threads)
+                        .into_par_iter()
+                        .map(|t| {
+                            let iters = base + u32::from((t as u32) < rem);
+                            let mut arena = MCTSArena::from(root_board);
+                            let root = arena.root();
+                            arena.run_iterations(root, iters);
+                            arena
+                                .resolve(&root)
+                                .children()
+                                .map(|c| {
+                                    let child = arena.resolve(&c);
+                                    (child.wins, child.visits)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .collect()
+                },
+            );
+
+            let root_node = self.resolve(&id);
+            let first_child = root_node.first_child as usize;
+            let num_children = root_node.num_children as usize;
+            let mut added_visits = 0.0f32;
+            for stats in worker_stats {
+                debug_assert_eq!(stats.len(), num_children);
+                for (idx, (w, v)) in stats.into_iter().enumerate() {
+                    let child = &mut self.nodes[first_child + idx];
+                    child.wins += w;
+                    child.visits += v;
+                    added_visits += v;
+                }
+            }
+            self.resolve_mut(&id).visits += added_visits;
+        }
+
+        let best_child_id = self.select_best_child(id);
+        let best_child = self.resolve(&best_child_id);
+        (best_child.wins / best_child.visits * 100.0, best_child_id)
+    }
+
+    fn run_iterations(&mut self, id: NodeId, mut n_iters: u32) {
+        let mut rng = SplitMix64::new(rand::thread_rng().gen());
         while n_iters > 0 {
             match self.select(id, 2.0f32.sqrt()) {
                 BestNode::Expand(to_expand_id) => {
@@ -139,30 +195,20 @@ impl MCTSArena {
                         expanded_node.is_expanded(),
                         "Non terminal node can't have 0 children"
                     );
-                    // The vector is cleared before collecting
-                    expanded_node
-                        .children_range()
-                        .into_par_iter()
-                        .map(|i| {
-                            let child_id = NodeId(i);
-                            (child_id, self.simulate(&child_id))
-                        })
-                        .collect_into_vec(&mut simulation_results);
+                    let children_range = expanded_node.children_range();
+                    for i in children_range {
+                        let child_id = NodeId(i);
+                        let result = self.simulate(&child_id, &mut rng);
+                        self.backpropagate_one(child_id, result);
+                    }
                 }
                 BestNode::NodeId(terminal_node_id) => {
-                    let terminal_node = self.resolve(&terminal_node_id);
-                    let result = terminal_node.board.check_game_state();
-                    simulation_results.clear();
-                    simulation_results.push((terminal_node_id, result));
+                    let result = self.resolve(&terminal_node_id).board.check_game_state();
+                    self.backpropagate_one(terminal_node_id, result);
                 }
             }
-            self.backpropagate(&simulation_results);
             n_iters -= 1;
         }
-
-        let best_child_id = self.select_best_child(id);
-        let best_child = self.resolve(&best_child_id);
-        (best_child.wins / best_child.visits * 100.0, best_child_id)
     }
 
     fn select_best_child(&self, id: NodeId) -> NodeId {
@@ -191,8 +237,11 @@ impl MCTSArena {
             let mut best_child = NodeId(node.first_child);
             for child_id in node.children() {
                 let child = self.resolve(&child_id);
-                let uct = child.wins / child.visits
-                    + c * (node.visits.ln() / child.visits).sqrt();
+                let uct = if child.visits == 0.0 {
+                    f32::INFINITY
+                } else {
+                    child.wins / child.visits + c * (node.visits.ln() / child.visits).sqrt()
+                };
                 if uct > max_uct {
                     max_uct = uct;
                     best_child = child_id;
@@ -232,11 +281,10 @@ impl MCTSArena {
         node.num_children = num_children;
     }
 
-    fn simulate(&self, id: &NodeId) -> GameState {
+    fn simulate(&self, id: &NodeId, rng: &mut SplitMix64) -> GameState {
         let node = self.resolve(id);
 
         let mut board = node.board.clone();
-        let mut rng = SplitMix64::new(rand::thread_rng().gen());
 
         loop {
             match board.check_game_state() {
@@ -254,34 +302,32 @@ impl MCTSArena {
         }
     }
 
-    fn backpropagate(&mut self, simulation_results: &[(NodeId, GameState)]) {
-        for (id, result) in simulation_results {
-            match result {
-                GameState::InProgress => unreachable!(),
-                GameState::Won(winner) => {
-                    let mut node = self.resolve_mut(id);
-                    loop {
-                        node.visits += 1.0;
-                        if node.board.next_player.other() == *winner {
-                            node.wins += 1.0;
-                        }
-                        if let Some(parent) = node.parent {
-                            node = self.resolve_mut(&parent);
-                        } else {
-                            break;
-                        }
+    fn backpropagate_one(&mut self, id: NodeId, result: GameState) {
+        match result {
+            GameState::InProgress => unreachable!(),
+            GameState::Won(winner) => {
+                let mut node = self.resolve_mut(&id);
+                loop {
+                    node.visits += 1.0;
+                    if node.board.next_player.other() == winner {
+                        node.wins += 1.0;
+                    }
+                    if let Some(parent) = node.parent {
+                        node = self.resolve_mut(&parent);
+                    } else {
+                        break;
                     }
                 }
-                GameState::Draw => {
-                    let mut node = self.resolve_mut(id);
-                    loop {
-                        node.wins += 0.5;
-                        node.visits += 1.0;
-                        if let Some(parent) = node.parent {
-                            node = self.resolve_mut(&parent);
-                        } else {
-                            break;
-                        }
+            }
+            GameState::Draw => {
+                let mut node = self.resolve_mut(&id);
+                loop {
+                    node.wins += 0.5;
+                    node.visits += 1.0;
+                    if let Some(parent) = node.parent {
+                        node = self.resolve_mut(&parent);
+                    } else {
+                        break;
                     }
                 }
             }
