@@ -52,6 +52,24 @@ const WIN_MASKS: u16x8 = u16x8::from_array([
     0b001_010_100,
 ]);
 
+const GLOBAL_MASK_LUT: [u128; 512] = {
+    let mut table = [0u128; 512];
+    let mut state = 0usize;
+    while state < 512 {
+        let mut mask = 0u128;
+        let mut g = 0usize;
+        while g < 9 {
+            if (state & (1 << g)) != 0 {
+                mask |= 0b111_111_111u128 << (g * 9);
+            }
+            g += 1;
+        }
+        table[state] = mask;
+        state += 1;
+    }
+    table
+};
+
 impl Board {
     pub fn move_from_gl(global: u8, local: u8) -> u8 {
         (global << 4) | local
@@ -134,16 +152,7 @@ impl Board {
     }
 
     pub fn global_board_mask(&self) -> u128 {
-        let mut mask = 0;
-        for i in 0..9 {
-            if (self.gx | self.go) & (1 << (8 - i)) != 0 {
-                mask <<= 9;
-                mask |= 0b111_111_111;
-            } else {
-                mask <<= 9;
-            }
-        }
-        mask
+        GLOBAL_MASK_LUT[((self.gx | self.go) & 0b111_111_111) as usize]
     }
 
     pub fn get_moves(&self) -> u128 {
