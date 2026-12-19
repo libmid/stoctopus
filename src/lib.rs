@@ -2,11 +2,14 @@ use std::fmt::{Display, Write as _};
 use std::io::{self, Write as _};
 
 use deepsize::DeepSizeOf;
-use game::{Board, GameState, Player};
-use mcts::{MCTSArena, MCTSNode, NodeId};
+pub use game::{Board, GameState, Player};
+pub use mcts::{MCTSNode, NodeId};
+use mcts::MCTSArena;
 
 mod game;
 mod mcts;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
 
 pub struct Engine {
     arena: mcts::MCTSArena,
@@ -63,7 +66,7 @@ impl Engine {
             return Err(Error::IllegalMove);
         }
 
-        let board = self.arena.resolve(&self.current_node).board;
+        let board = self.arena.board_for(self.current_node);
         if board.game_over() {
             return Err(Error::IllegalMove);
         }
@@ -78,7 +81,7 @@ impl Engine {
         if node.is_expanded() {
             for child in node.children() {
                 let child_node = self.arena.resolve(&child);
-                if child_node.board.last_move == Some(encoded) {
+                if child_node.last_move == Some(encoded) {
                     self.step(child);
                     return Ok(());
                 }
@@ -93,7 +96,7 @@ impl Engine {
 
     pub fn print_board(&self) {
         let node = self.arena.resolve(&self.current_node);
-        let board = node.board;
+        let board = self.arena.board_for(self.current_node);
 
         let mut out = String::from("\x1b[2J\x1b[H");
         for meta_row in 0..3 {
@@ -151,12 +154,10 @@ impl Engine {
     }
 
     pub fn is_game_over(&self) -> bool {
-        let node = self.arena.resolve(&self.current_node);
-        node.board.game_over()
+        self.arena.board_for(self.current_node).game_over()
     }
     pub fn game_state(&self) -> GameState {
-        let node = self.arena.resolve(&self.current_node);
-        node.board.check_game_state()
+        self.arena.board_for(self.current_node).check_game_state()
     }
 
     pub fn memory(&self) -> usize {
