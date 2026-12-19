@@ -164,18 +164,20 @@ impl MCTSArena {
 
         let mut board = node.board.clone();
 
-        // TODO: Repeats check 2 times when game is over. Make it 1.
-        while !board.game_over() {
-            let moves = board.get_moves();
-            let num_moves = moves.count_ones();
+        loop {
+            match board.check_game_state() {
+                GameState::InProgress => {
+                    let moves = board.get_moves();
+                    let num_moves = moves.count_ones();
 
-            let random_move_number = rand::thread_rng().gen_range(0..num_moves);
-            let move_index =
-                find_kth_high_bit_index(moves, random_move_number).expect("Precalculated");
-            board = board.unchecked_play(Board::move_from_index(move_index));
+                    let random_move_number = rand::thread_rng().gen_range(0..num_moves);
+                    let move_index =
+                        find_kth_high_bit_index(moves, random_move_number).expect("Precalculated");
+                    board = board.unchecked_play(Board::move_from_index(move_index));
+                }
+                terminal => return terminal,
+            }
         }
-
-        board.check_game_state()
     }
 
     fn backpropagate(&mut self, simulation_results: &[(NodeId, GameState)]) {
