@@ -136,25 +136,24 @@ impl MCTSArena {
     }
 
     fn expand(&mut self, id: NodeId) {
-        let node = self.resolve(&id);
-        let moves = node.board.get_moves();
+        let board = self.resolve(&id).board;
+        let mut moves = board.get_moves();
 
-        let mut children = vec![];
-        // TODO: Optimize
-        for i in 0..81 {
-            if (moves >> i) & 1 == 1 {
-                let node = self.resolve_mut(&id);
-                let board = node.board.unchecked_play(Board::move_from_index(i));
-                let child_node = MCTSNode {
-                    board,
-                    wins: 0.0,
-                    visits: 0.0,
-                    parent: Some(id),
-                    children: None,
-                };
-                self.nodes.push(child_node);
-                children.push(NodeId(self.nodes.len() - 1));
-            }
+        let mut children = Vec::with_capacity(moves.count_ones() as usize);
+        while moves != 0 {
+            let i = moves.trailing_zeros() as u8;
+            moves &= moves - 1;
+
+            let child_board = board.unchecked_play(Board::move_from_index(i));
+            let child_node = MCTSNode {
+                board: child_board,
+                wins: 0.0,
+                visits: 0.0,
+                parent: Some(id),
+                children: None,
+            };
+            self.nodes.push(child_node);
+            children.push(NodeId(self.nodes.len() - 1));
         }
         let node = self.resolve_mut(&id);
         node.children = Some(children);
@@ -214,16 +213,13 @@ impl MCTSArena {
     }
 }
 
-fn find_kth_high_bit_index(n: u128, k: u32) -> Option<u8> {
-    let mut count = 0;
-
-    for i in 0..81 {
-        if n & (1 << i) != 0 {
-            if count == k {
-                return Some(i);
-            }
-            count += 1;
+fn find_kth_high_bit_index(mut n: u128, mut k: u32) -> Option<u8> {
+    while n != 0 {
+        if k == 0 {
+            return Some(n.trailing_zeros() as u8);
         }
+        n &= n - 1;
+        k -= 1;
     }
 
     None
