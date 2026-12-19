@@ -1,4 +1,4 @@
-use crate::game::{Board, GameState, Player};
+use crate::game::{Board, GameState};
 
 use deepsize::DeepSizeOf;
 use rand::Rng;
@@ -80,8 +80,7 @@ impl MCTSArena {
                     simulation_results.push((terminal_node_id, result));
                 }
             }
-            let player = self.resolve(&id).board.next_player;
-            self.backpropagate(&simulation_results, &player);
+            self.backpropagate(&simulation_results);
             n_iters -= 1;
         }
 
@@ -179,7 +178,7 @@ impl MCTSArena {
         board.check_game_state()
     }
 
-    fn backpropagate(&mut self, simulation_results: &Vec<(NodeId, GameState)>, player: &Player) {
+    fn backpropagate(&mut self, simulation_results: &[(NodeId, GameState)]) {
         for (id, result) in simulation_results {
             match result {
                 GameState::InProgress => unreachable!(),
@@ -187,7 +186,7 @@ impl MCTSArena {
                     let mut node = self.resolve_mut(id);
                     loop {
                         node.visits += 1.0;
-                        if player == winner {
+                        if node.board.next_player.other() == *winner {
                             node.wins += 1.0;
                         }
                         if let Some(parent) = node.parent {
@@ -200,7 +199,7 @@ impl MCTSArena {
                 GameState::Draw => {
                     let mut node = self.resolve_mut(id);
                     loop {
-                        node.wins += 1e-8;
+                        node.wins += 0.5;
                         node.visits += 1.0;
                         if let Some(parent) = node.parent {
                             node = self.resolve_mut(&parent);
